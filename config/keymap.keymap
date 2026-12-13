@@ -1,5 +1,23 @@
-// torabo-tsuki LP **Sサイズ** 用キーマップ (2026-12-13)
+// torabo-tsuki LP **Sサイズ** 用キーマップ (2026-12-13) + AZIK ドラフト (2026-12-13 夜)
 // 配置先: Yas のリポジトリの config/keymap.keymap（stockと差し替え）
+//
+// 【AZIKドラフトの変更点】(config-keymap.keymap = v2 からの差分)
+// - 前提: zmk-behavior-azik モジュールを config/west.yml で取り込むこと
+//   （手順は azik-implementation-plan.md）
+// - behaviors ブロックを追加し、レイヤー0の英字キーと BSPC を
+//   &kp から &azik に差し替えた。AZIKが有効なのは iPhone プロファイル
+//   （BT_SEL 0）のときだけ。それ以外では &azik は素のキーとして振る舞う
+//   ので、PC/Mac では従来通り ATOK が AZIK を処理する。
+// - hold-tap キーもタップ側を &azik にしたカスタム hold-tap 経由で
+//   経路に入れる（ZMK v0.3 の hold-tap は bindings のタップ側に
+//   任意の1パラメータ behavior を指定できる。公式ドキュメント
+//   "Using different behavior types with hold-taps" で確認済み）:
+//   F = &lt_azik 1 F、Z = &mt_azik LSHFT Z、/ = &mt_azik RSHFT FSLH、
+//   Space = &lt_azik 2 SPACE、Enter = &lt_azik 3 ENTER。
+//   これで kz→kann 等の f/z を含むエントリも展開され、Space/Enter
+//   タップ時はバッファがフラッシュされてから送られる。
+//   COMMA / DOT / EQUAL / MINUS も &azik 経由（子音保留中に打っても
+//   順序が崩れないため。単独打鍵の結果は従来と同じ）。
 //
 //
 // このリポジトリのキーマップは全サイズ共通の66ポジション空間（L基準、
@@ -30,6 +48,33 @@
 #include <dt-bindings/zmk/input_transform.h>
 
 / {
+behaviors {
+azik: behavior_azik {
+compatible = "zmk,behavior-azik";
+#binding-cells = <1>;
+};
+azik_en: behavior_azik_enable {
+compatible = "zmk,behavior-azik-enable";
+#binding-cells = <1>;
+};
+// タップ側が &azik の layer-tap（既定 &lt と同じ flavor / tapping-term）
+lt_azik: layer_tap_azik {
+compatible = "zmk,behavior-hold-tap";
+#binding-cells = <2>;
+flavor = "tap-preferred";
+tapping-term-ms = <200>;
+bindings = <&mo>, <&azik>;
+};
+// タップ側が &azik の mod-tap（既定 &mt と同じ flavor / tapping-term）
+mt_azik: mod_tap_azik {
+compatible = "zmk,behavior-hold-tap";
+#binding-cells = <2>;
+flavor = "hold-preferred";
+tapping-term-ms = <200>;
+bindings = <&kp>, <&azik>;
+};
+};
+
 keymap {
 compatible = "zmk,keymap";
 
@@ -37,10 +82,10 @@ compatible = "zmk,keymap";
 layer_0 {
 bindings = <
 &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
-&trans &kp Q &kp W &kp E &kp R &kp T &kp Y &kp U &kp I &kp O &kp P &trans
-&trans &kp A &kp S &kp D &lt 1 F &kp G &trans &trans &kp H &kp J &kp K &kp L &kp SEMI &trans
-&trans &mt LSHFT Z &kp X &kp C &kp V &kp B &kp PRINTSCREEN &kp ENTER &kp N &kp M &kp COMMA &kp DOT &mt RSHFT FSLH &trans
-&trans &mt LCTRL LANG2 &mt LGUI LCTRL &mt LALT TAB &mkp LCLK &lt 2 SPACE &kp LANG1 &kp BSPC &lt 3 ENTER &none &none &kp EQUAL &kp MINUS &trans
+&trans &azik Q &azik W &azik E &azik R &azik T &azik Y &azik U &azik I &azik O &azik P &trans
+&trans &azik A &azik S &azik D &lt_azik 1 F &azik G &trans &trans &azik H &azik J &azik K &azik L &azik SEMI &trans
+&trans &mt_azik LSHFT Z &azik X &azik C &azik V &azik B &kp PRINTSCREEN &kp ENTER &azik N &azik M &azik COMMA &azik DOT &mt_azik RSHFT FSLH &trans
+&trans &mt LCTRL LANG2 &mt LGUI LCTRL &mt LALT TAB &mkp LCLK &lt_azik 2 SPACE &kp LANG1 &azik BSPC &lt_azik 3 ENTER &none &none &azik EQUAL &azik MINUS &trans
 >;
 };
 
@@ -53,40 +98,4 @@ bindings = <
 &trans &trans &trans &trans &trans &trans &bt BT_CLR &bootloader &trans &trans &trans &trans &trans &trans
 &trans &trans &trans &trans &mkp RCLK &trans &trans &trans &trans &trans &trans &trans &trans &trans
 >;
-};
-
-// Spaceホールド: 数字・計算記号・矢印。ESC は右親指「-」位置
-layer_2 {
-bindings = <
-&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
-&trans &kp N1 &kp N2 &kp N3 &kp N4 &kp N5 &kp N6 &kp N7 &kp N8 &kp N9 &kp N0 &trans
-&trans &trans &kp KP_PLUS &kp MINUS &kp LS(N8) &kp FSLH &trans &trans &kp LEFT &kp DOWN &kp UP &kp RIGHT &trans &trans
-&trans &trans &kp EQUAL &kp DOT &kp BSLH &kp LS(N4) &trans &trans &trans &trans &trans &trans &trans &trans
-&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &kp ESC &trans
->;
-};
-
-// Enterホールド: Shift数字・Fキー・括弧記号。F11/F12 は右親指 = / - 位置
-layer_3 {
-bindings = <
-&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
-&trans &kp LS(N1) &kp LS(N2) &kp LS(N3) &kp LS(N4) &kp LS(N5) &kp LS(N6) &kp LS(N7) &kp LS(N8) &kp LS(N9) &kp LS(N0) &trans
-&trans &kp F1 &kp F2 &kp F3 &kp F4 &kp F5 &trans &trans &kp LS(GRAVE) &kp LS(SQT) &kp LS(LBKT) &kp LS(RBKT) &kp LS(BSLH) &trans
-&trans &kp F6 &kp F7 &kp F8 &kp F9 &kp F10 &trans &trans &kp GRAVE &kp SQT &kp LBKT &kp RBKT &kp BSLH &trans
-&trans &trans &trans &trans &trans &trans &trans &trans &trans &none &none &kp F11 &kp F12 &trans
->;
-};
-};
-};
-
-// レイヤー1と2の間トラックボールを縦スクロールにする
-// （横成分は zip_x_scaler 0 1 で殺す。感度は zip_scroll_scaler、1/8→1/12 に調整済み）
-&pointing_listener {
-scroll_layers {
-layers = <1 2>;
-input-processors = <&zip_xy_transform (INPUT_TRANSFORM_X_INVERT | INPUT_TRANSFORM_Y_INVERT)>,
-<&zip_x_scaler 0 1>,
-<&zip_xy_to_scroll_mapper>,
-<&zip_scroll_scaler 1 12>;
-};
-};
+#include "keymap_azik_part2.inc"
