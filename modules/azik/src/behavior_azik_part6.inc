@@ -101,5 +101,6 @@ static int on_azik_binding_pressed(struct zmk_behavior_binding *binding,
          * buffered char was echoed, forward the backspace so the
          * host deletes it; if it was held, the host never saw it, so
          * consume the backspace like buffered mode does. With an
+         */
 
 #include "behavior_azik_part7.inc"
