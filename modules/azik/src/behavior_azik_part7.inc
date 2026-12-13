@@ -1,3 +1,4 @@
+     /*
          * empty buffer, forward as usual. */
         if (azik_state.buffer_len > 0) {
             bool echoed_tail = (azik_echoed_len == azik_state.buffer_len);
