@@ -13,9 +13,10 @@
  * the PC/Mac profiles where ATOK handles AZIK.
  *
  * Special keys:
- *  - `&azik BSPC`: backspace is consumed by the state machine while it
- *    holds a pending consonant (drops one buffered char, host sees
- *    nothing); with an empty buffer it behaves as a normal backspace.
+ *  - `&azik BSPC`: always forwarded to the host (echo mode puts the
+ *    pending consonants on the host, so the host must see the
+ *    deletion); the state machine drops its last buffered char, if
+ *    any, to stay in sync.
  *  - Any press with modifiers (explicit mods held, or implicit mods in
  *    the binding such as `&azik LS(A)`) flushes the buffer literally and
  *    passes the key through untouched.
@@ -32,6 +33,21 @@
  * so entries with f/z as a non-initial character (e.g. "kz" -> kann)
  * expand like any other. Space/Enter layer-taps use the same trick,
  * which also flushes a pending buffer before the tap is sent.
+ *
+ * Echo mode (added after the first on-device test, where the lack of
+ * feedback while a consonant was pending felt sluggish): every fed
+ * char is sent to the host immediately, so letters appear as they
+ * are typed. The state machine's output is captured in a scratch
+ * buffer instead of being sent; after each feed the echoed span
+ * (pending buffer + the new char) is reconciled against the
+ * intended span (emitted output + new pending buffer): the common
+ * prefix stays, the rest of the span is backspaced away and the
+ * remainder of the intended text is sent. Most units are identity
+ * (ka -> ka) and need no correction; differing ones (ti -> chi,
+ * ds -> desu) flicker once inside the host IME's composition, which
+ * is visually provisional anyway. Flushes emit nothing: the pending
+ * chars are already on the host, literally, which is exactly what a
+ * flush would have sent.
  */
 #define DT_DRV_COMPAT zmk_behavior_azik
 
@@ -57,30 +73,6 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #if DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT)
 
-/* ------------------------------------------------------------------ */
-/* Shared state                                                        */
-/* ------------------------------------------------------------------ */
-
-static struct azik_sm azik_state;
-static bool azik_enabled_state;
-static bool azik_state_initialized;
-
-/* Encoded keycodes whose press was forwarded to the host directly
- * (passthrough path); their releases must be forwarded too. Realistic
- * worst case is a handful (a modifier chord plus a couple of keys). */
-#define AZIK_MAX_DIRECT_KEYS 6
-static uint32_t azik_direct_keys[AZIK_MAX_DIRECT_KEYS];
-static size_t azik_direct_count;
-
-static void azik_direct_mark(uint32_t encoded) {
-    if (azik_direct_count < AZIK_MAX_DIRECT_KEYS) {
-        azik_direct_keys[azik_direct_count++] = encoded;
-    } else {
-        LOG_WRN("azik: direct key table full, release of 0x%08X may be "
-                "swallowed",
-                encoded);
-    }
-}
 #include "behavior_azik_part2.inc"
 
 #endif /* DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT) */
