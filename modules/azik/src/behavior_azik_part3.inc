@@ -1,3 +1,75 @@
+/* The state machine's output is never sent directly (echo mode). It
+ * accumulates in this scratch buffer while azik_sm_feed /
+ * azik_sm_flush run; the caller then decides what the host still
+ * needs to see. One feed emits at most a literal flush (<= 4 chars)
+ * plus one expansion (<= 5 chars). */
+static char azik_scratch[16];
+static size_t azik_scratch_len;
+
+static void azik_emit_char(void *user, char ch) {
+    (void)user;
+    if (azik_scratch_len < sizeof(azik_scratch) - 1) {
+        azik_scratch[azik_scratch_len++] = ch;
+        azik_scratch[azik_scratch_len] = '\0';
+    }
+}
+
+/* One real keystroke (press + release) to the host. */
+static void azik_send_char(char ch) {
+    uint32_t encoded;
+    if (!azik_char_to_encoded(ch, &encoded)) {
+        LOG_WRN("azik: no keycode for output char '%c'", ch);
+        return;
+    }
+    raise_zmk_keycode_state_changed_from_encoded(encoded, true, k_uptime_get());
+    raise_zmk_keycode_state_changed_from_encoded(encoded, false, k_uptime_get());
+}
+
+static void azik_send_bspc(void) {
+    raise_zmk_keycode_state_changed_from_encoded(BSPC, true, k_uptime_get());
+    raise_zmk_keycode_state_changed_from_encoded(BSPC, false, k_uptime_get());
+}
+
+/* Flush under the echo design: the pending chars are already on the
+ * host literally, which is exactly what a flush would send, so the
+ * accumulated output is simply discarded. */
+static void azik_flush_echoed(void) {
+    azik_scratch_len = 0;
+    azik_scratch[0] = '\0';
+    azik_sm_flush(&azik_state);
+    azik_scratch_len = 0;
+    azik_scratch[0] = '\0';
+}
+
+/* Input side: binding parameter -> AZIK character, or '\0' if the key
+ * does not participate in AZIK sequences. Assumes an unmodified
+ * keyboard-page keycode (callers check modifiers first). */
+static char azik_keycode_to_char(uint32_t encoded) {
+    if (ZMK_HID_USAGE_PAGE(encoded) != HID_USAGE_KEY) {
+        return '\0';
+    }
+    uint32_t id = ZMK_HID_USAGE_ID(encoded);
+    if (id >= ZMK_HID_USAGE_ID(A) && id <= ZMK_HID_USAGE_ID(Z)) {
+        return (char)('a' + (id - ZMK_HID_USAGE_ID(A)));
+    }
+    if (id == ZMK_HID_USAGE_ID(SEMI)) {
+        return ';';
+    }
+    if (id == ZMK_HID_USAGE_ID(SQT)) {
+        return '\'';
+    }
+    if (id == ZMK_HID_USAGE_ID(COMMA)) {
+        return ',';
+    }
+    if (id == ZMK_HID_USAGE_ID(DOT)) {
+        return '.';
+    }
+    if (id == ZMK_HID_USAGE_ID(MINUS)) {
+        return '-';
+    }
+    return '\0';
+}
+
 /* ------------------------------------------------------------------ */
 /* Enable / disable                                                    */
 /* ------------------------------------------------------------------ */
@@ -24,71 +96,6 @@ void azik_behavior_recompute(void) {
     if (should_enable != azik_enabled_state) {
         azik_behavior_set_enabled(should_enable);
     }
-}
-
-static int azik_endpoint_listener(const zmk_event_t *eh) {
-    (void)eh;
-    azik_behavior_recompute();
-    return ZMK_EV_EVENT_BUBBLE;
-}
-
-ZMK_LISTENER(behavior_azik_endpoints, azik_endpoint_listener);
-ZMK_SUBSCRIPTION(behavior_azik_endpoints, zmk_ble_active_profile_changed);
-ZMK_SUBSCRIPTION(behavior_azik_endpoints, zmk_endpoint_changed);
-
-/* Leaving the base layer with a pending consonant (e.g. holding Space
- * for the number layer mid-syllable) flushes the buffer literally, so
- * the pending keys are not silently merged into the next word. */
-static int azik_layer_listener(const zmk_event_t *eh) {
-    struct zmk_layer_state_changed *ev = as_zmk_layer_state_changed(eh);
-    if (ev != NULL && ev->state && ev->layer != 0 && azik_enabled_state) {
-        azik_sm_flush(&azik_state);
-    }
-    return ZMK_EV_EVENT_BUBBLE;
-}
-
-ZMK_LISTENER(behavior_azik_layers, azik_layer_listener);
-ZMK_SUBSCRIPTION(behavior_azik_layers, zmk_layer_state_changed);
-
-/* ------------------------------------------------------------------ */
-/* Behavior callbacks                                                  */
-/* ------------------------------------------------------------------ */
-
-static int azik_forward_press(uint32_t encoded, int64_t timestamp) {
-    azik_direct_mark(encoded);
-    return raise_zmk_keycode_state_changed_from_encoded(encoded, true, timestamp);
-}
-
-static int on_azik_binding_pressed(struct zmk_behavior_binding *binding,
-                                   struct zmk_behavior_binding_event event) {
-    uint32_t encoded = binding->param1;
-
-    if (!azik_enabled_state) {
-        return azik_forward_press(encoded, event.timestamp);
-    }
-
-    /* Modified keystrokes never take part in AZIK: flush + passthrough. */
-    if (SELECT_MODS(encoded) != 0 || zmk_hid_get_explicit_mods() != 0) {
-        azik_sm_flush(&azik_state);
-        return azik_forward_press(encoded, event.timestamp);
-    }
-
-    if (ZMK_HID_USAGE_PAGE(encoded) == HID_USAGE_KEY &&
-        ZMK_HID_USAGE_ID(encoded) == ZMK_HID_USAGE_ID(BSPC)) {
-        if (azik_sm_backspace(&azik_state)) {
-            return ZMK_BEHAVIOR_OPAQUE; /* consumed by the buffer */
-        }
-        return azik_forward_press(encoded, event.timestamp);
-    }
-
-    char ch = azik_keycode_to_char(encoded);
-    if (ch == '\0') {
-        azik_sm_flush(&azik_state);
-        return azik_forward_press(encoded, event.timestamp);
-    }
-
-    azik_sm_feed(&azik_state, ch);
-    return ZMK_BEHAVIOR_OPAQUE;
 }
 
 #include "behavior_azik_part4.inc"
