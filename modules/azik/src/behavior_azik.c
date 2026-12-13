@@ -13,10 +13,11 @@
  * the PC/Mac profiles where ATOK handles AZIK.
  *
  * Special keys:
- *  - `&azik BSPC`: always forwarded to the host (echo mode puts the
- *    pending consonants on the host, so the host must see the
- *    deletion); the state machine drops its last buffered char, if
- *    any, to stay in sync.
+ *  - `&azik BSPC`: if the state machine's last buffered char was
+ *    echoed to the host, the backspace is forwarded (and drops that
+ *    char on the host); if it was held (see below), the backspace
+ *    is consumed silently, exactly as in buffered mode. With an
+ *    empty buffer the backspace is forwarded as usual.
  *  - Any press with modifiers (explicit mods held, or implicit mods in
  *    the binding such as `&azik LS(A)`) flushes the buffer literally and
  *    passes the key through untouched.
@@ -34,45 +35,38 @@
  * expand like any other. Space/Enter layer-taps use the same trick,
  * which also flushes a pending buffer before the tap is sent.
  *
- * Echo mode (added after the first on-device test, where the lack of
- * feedback while a consonant was pending felt sluggish): every fed
- * char is sent to the host immediately, so letters appear as they
- * are typed. The state machine's output is captured in a scratch
- * buffer instead of being sent; after each feed the echoed span
- * (pending buffer + the new char) is reconciled against the
- * intended span (emitted output + new pending buffer): the common
- * prefix stays, the rest of the span is backspaced away and the
- * remainder of the intended text is sent. Most units are identity
- * (ka -> ka) and need no correction; differing ones (ti -> chi,
- * ds -> desu) flicker once inside the host IME's composition, which
- * is visually provisional anyway. Flushes emit nothing: the pending
- * chars are already on the host, literally, which is exactly what a
- * flush would have sent.
- */
-#define DT_DRV_COMPAT zmk_behavior_azik
-
-#include <zephyr/device.h>
-#include <zephyr/kernel.h>
-#include <drivers/behavior.h>
-#include <zephyr/logging/log.h>
-
-#include <zmk/behavior.h>
-#include <zmk/endpoints.h>
-#include <zmk/event_manager.h>
-#include <zmk/events/ble_active_profile_changed.h>
-#include <zmk/events/endpoint_changed.h>
-#include <zmk/events/keycode_state_changed.h>
-#include <zmk/events/layer_state_changed.h>
-#include <zmk/hid.h>
-#include <zmk/keys.h>
-
-#include <zmk_behavior_azik/azik_internal.h>
-#include <zmk_behavior_azik/azik_sm.h>
-
-LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
-
-#if DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT)
+ * Consonant echo (third design; the two failures are documented at
+ * the end): the state machine's pending buffer only ever holds
+ * consonants (the table has no vowel-ending prefix; verified
+ * exhaustively on the host), and a Japanese IME keeps pending
+ * consonants as literal romaji in its composition, where they can
+ * be backspaced away one char at a time. So buffer chars are echoed
+ * to the host the moment they are typed, giving immediate feedback.
+ * Vowels are never echoed: a vowel always resolves the pending
+ * unit. On resolution, if the emitted text is exactly what was
+ * typed (buffer + the new char, e.g. ka -> ka, nn -> nn) and the
+ * buffer was fully echoed, the new char is simply sent and the
+ * host's own romaji conversion produces the kana from the echoed
+ * consonants — no correction at all. Otherwise (ti -> chi,
+ * ds -> desu) the echoed consonants are backspaced away while they
+ * are still literal, the expansion is sent, and the new pending
+ * buffer is echoed.
+ *
+ * One consonant is not always safe to echo: when the host's
+ * pending romaji tail is exactly "n" (e.g. right after an expansion
+ * ending in ん), an echoed consonant makes the host commit that n
+ * to ん at once — even if the consonant is later consumed by an
+ * entry whose output starts with a vowel (wu -> u after ...nn
+ * would yield んう instead of ぬ). Such chars are held (not
+ * echoed) until they resolve. The firmware therefore tracks the
+ * host's trailing unconverted romaji run with a small canonical
+ * romaji reducer fed by every char it sends. Held chars are a
+ * suffix of the buffer: a flush sends that suffix (the echoed
+ * prefix is already on the host, which is exactly what a flush
+ * would send), and a backspace on a held char is consumed.
+ *
+ * The first echo attempt echoed every char, vowels included, and
+ * reconciled afterwards by character count. That broke on the real
+ * IME: it converts an echoed vowel-final span (si) into a kana
 
 #include "behavior_azik_part2.inc"
-
-#endif /* DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT) */
