@@ -1,9 +1,25 @@
-// torabo-tsuki LP S-size custom keymap (2026-12-13)
-// Transcribed from the actual device (see transcription notes).
-// 66-position space shared by all sizes; positions not present on S are &trans.
-// S physical -> keymap positions: Q row 13-22 / A row 25-29,32-36 /
-// Z row 39-50 / thumbs 53-64 (61,62 covered by the trackball = &none).
-// Layer 2 held: trackball becomes vertical scroll (listener node below).
+// torabo-tsuki LP **Sサイズ** 用キーマップ (2026-12-13)
+// 配置先: Yas のリポジトリの config/keymap.keymap（stockと差し替え）
+//
+//
+// このリポジトリのキーマップは全サイズ共通の66ポジション空間（L基準、
+// info.json の並び）で書く。Sに存在しないポジションは &trans にしておけば
+// position_map が実キーだけを拾う。Sの実キー44個の対応は stock の
+// torabo_tsuki_lp_layouts.dtsi の position_map_s から逆算して確定済み:
+// Q段(物理0-9) -> keymap 13-22
+// A段(物理10-19) -> keymap 25-29, 32-36
+// Z段(物理20-31) -> keymap 39-50
+// 親指(物理32-43)-> keymap 53-64（右親指の真ん中2枠 61,62 はボールに
+// 潰されていてキーなし = &none）
+//
+// 内容の出典: 実機書き起こし keymap-transcription.md + 承認済み設計案
+// （F11/F12=L3右親指 / アポストロフィ=L3 M位置 / layer1標準配置）
+// スクロール: 下部の &pointing_listener 子ノードで layer 1 と 2 の間
+// トラックボールを縦スクロール化する。
+// 注意: レイヤー別 input-processors がベースチェーンを「置換」するか
+// 「後段に追加」されるかは ZMK のバージョン依存。置換前提で
+// xy_transform を先頭に入れてある。実機でカーソル/スクロール方向が
+// おかしければ先頭の1要素を外す（build-procedure.md の確認手順参照）。
 
 #include <behaviors.dtsi>
 #include <dt-bindings/zmk/bt.h>
@@ -14,57 +30,63 @@
 #include <dt-bindings/zmk/input_transform.h>
 
 / {
-    keymap {
-        compatible = "zmk,keymap";
+keymap {
+compatible = "zmk,keymap";
 
-        layer_0 {
-            bindings = <
+// 行の並び: 数字段12 / Q段12 / A段14 / Z段14 / 親指段14（stockと同じ66並び）
+layer_0 {
+bindings = <
 &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
 &trans &kp Q &kp W &kp E &kp R &kp T &kp Y &kp U &kp I &kp O &kp P &trans
 &trans &kp A &kp S &kp D &lt 1 F &kp G &trans &trans &kp H &kp J &kp K &kp L &kp SEMI &trans
 &trans &mt LSHFT Z &kp X &kp C &kp V &kp B &kp PRINTSCREEN &kp ENTER &kp N &kp M &kp COMMA &kp DOT &mt RSHFT FSLH &trans
 &trans &mt LCTRL LANG2 &mt LGUI LCTRL &mt LALT TAB &mkp LCLK &lt 2 SPACE &kp LANG1 &kp BSPC &lt 3 ENTER &none &none &kp EQUAL &kp MINUS &trans
-            >;
-        };
+>;
+};
 
-        layer_1 {
-            bindings = <
+// Fホールド: BT切替（U=0 iPhone / I=1 社用PC / O=2 Mac）+ システム系
+layer_1 {
+bindings = <
 &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
 &trans &out OUT_USB &trans &trans &trans &trans &trans &bt BT_SEL 0 &bt BT_SEL 1 &bt BT_SEL 2 &out OUT_BLE &trans
 &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &studio_unlock &trans
 &trans &trans &trans &trans &trans &trans &bt BT_CLR &bootloader &trans &trans &trans &trans &trans &trans
 &trans &trans &trans &trans &mkp RCLK &trans &trans &trans &trans &trans &trans &trans &trans &trans
-            >;
-        };
+>;
+};
 
-        layer_2 {
-            bindings = <
+// Spaceホールド: 数字・計算記号・矢印。ESC は右親指「-」位置
+layer_2 {
+bindings = <
 &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
 &trans &kp N1 &kp N2 &kp N3 &kp N4 &kp N5 &kp N6 &kp N7 &kp N8 &kp N9 &kp N0 &trans
 &trans &trans &kp KP_PLUS &kp MINUS &kp LS(N8) &kp FSLH &trans &trans &kp LEFT &kp DOWN &kp UP &kp RIGHT &trans &trans
 &trans &trans &kp EQUAL &kp DOT &kp BSLH &kp LS(N4) &trans &trans &trans &trans &trans &trans &trans &trans
 &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &kp ESC &trans
-            >;
-        };
+>;
+};
 
-        layer_3 {
-            bindings = <
+// Enterホールド: Shift数字・Fキー・括弧記号。F11/F12 は右親指 = / - 位置
+layer_3 {
+bindings = <
 &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
 &trans &kp LS(N1) &kp LS(N2) &kp LS(N3) &kp LS(N4) &kp LS(N5) &kp LS(N6) &kp LS(N7) &kp LS(N8) &kp LS(N9) &kp LS(N0) &trans
 &trans &kp F1 &kp F2 &kp F3 &kp F4 &kp F5 &trans &trans &kp LS(GRAVE) &kp LS(SQT) &kp LS(LBKT) &kp LS(RBKT) &kp LS(BSLH) &trans
 &trans &kp F6 &kp F7 &kp F8 &kp F9 &kp F10 &trans &trans &kp GRAVE &kp SQT &kp LBKT &kp RBKT &kp BSLH &trans
 &trans &trans &trans &trans &trans &trans &trans &trans &trans &none &none &kp F11 &kp F12 &trans
-            >;
-        };
-    };
+>;
+};
+};
 };
 
+// レイヤー1と2の間トラックボールを縦スクロールにする
+// （横成分は zip_x_scaler 0 1 で殺す。感度は zip_scroll_scaler、1/8→1/12 に調整済み）
 &pointing_listener {
-    scroll_layer_2 {
-        layers = <2>;
-        input-processors = <&zip_xy_transform (INPUT_TRANSFORM_X_INVERT | INPUT_TRANSFORM_Y_INVERT)>,
-                           <&zip_x_scaler 0 1>,
-                           <&zip_xy_to_scroll_mapper>,
-                           <&zip_scroll_scaler 1 8>;
-    };
+scroll_layers {
+layers = <1 2>;
+input-processors = <&zip_xy_transform (INPUT_TRANSFORM_X_INVERT | INPUT_TRANSFORM_Y_INVERT)>,
+<&zip_x_scaler 0 1>,
+<&zip_xy_to_scroll_mapper>,
+<&zip_scroll_scaler 1 12>;
+};
 };
