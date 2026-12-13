@@ -1,101 +1,95 @@
-/* The state machine's output is never sent directly (echo mode). It
- * accumulates in this scratch buffer while azik_sm_feed /
- * azik_sm_flush run; the caller then decides what the host still
- * needs to see. One feed emits at most a literal flush (<= 4 chars)
- * plus one expansion (<= 5 chars). */
-static char azik_scratch[16];
-static size_t azik_scratch_len;
 
-static void azik_emit_char(void *user, char ch) {
-    (void)user;
-    if (azik_scratch_len < sizeof(azik_scratch) - 1) {
-        azik_scratch[azik_scratch_len++] = ch;
-        azik_scratch[azik_scratch_len] = '\0';
+/* ------------------------------------------------------------------ */
+/* Shared state                                                        */
+/* ------------------------------------------------------------------ */
+
+static struct azik_sm azik_state;
+static bool azik_enabled_state;
+static bool azik_state_initialized;
+
+/* Host composition tail: the host IME's trailing unconverted
+ * romaji run, tracked by feeding every char we send through a
+ * canonical romaji reducer (azik_host_tail_note_char below). The
+ * echo logic only needs it to know when the tail is exactly "n",
+ * but it is maintained in full so backspaces stay in sync. */
+static char azik_host_tail[16];
+static size_t azik_host_tail_len;
+
+/* How many of the state machine's buffered chars are currently
+ * echoed on the host. Echoed chars are always a prefix of the
+ * buffer; the remaining suffix is held (see the header comment). */
+static size_t azik_echoed_len;
+
+/* Encoded keycodes whose press was forwarded to the host directly
+ * (passthrough path); their releases must be forwarded too. Realistic
+ * worst case is a handful (a modifier chord plus a couple of keys). */
+#define AZIK_MAX_DIRECT_KEYS 6
+static uint32_t azik_direct_keys[AZIK_MAX_DIRECT_KEYS];
+static size_t azik_direct_count;
+
+static void azik_direct_mark(uint32_t encoded) {
+    if (azik_direct_count < AZIK_MAX_DIRECT_KEYS) {
+        azik_direct_keys[azik_direct_count++] = encoded;
+    } else {
+        LOG_WRN("azik: direct key table full, release of 0x%08X may be "
+                "swallowed",
+                encoded);
     }
 }
 
-/* One real keystroke (press + release) to the host. */
-static void azik_send_char(char ch) {
-    uint32_t encoded;
-    if (!azik_char_to_encoded(ch, &encoded)) {
-        LOG_WRN("azik: no keycode for output char '%c'", ch);
-        return;
+static bool azik_direct_unmark(uint32_t encoded) {
+    for (size_t i = 0; i < azik_direct_count; i++) {
+        if (azik_direct_keys[i] == encoded) {
+            azik_direct_keys[i] = azik_direct_keys[--azik_direct_count];
+            return true;
+        }
     }
-    raise_zmk_keycode_state_changed_from_encoded(encoded, true, k_uptime_get());
-    raise_zmk_keycode_state_changed_from_encoded(encoded, false, k_uptime_get());
-}
-
-static void azik_send_bspc(void) {
-    raise_zmk_keycode_state_changed_from_encoded(BSPC, true, k_uptime_get());
-    raise_zmk_keycode_state_changed_from_encoded(BSPC, false, k_uptime_get());
-}
-
-/* Flush under the echo design: the pending chars are already on the
- * host literally, which is exactly what a flush would send, so the
- * accumulated output is simply discarded. */
-static void azik_flush_echoed(void) {
-    azik_scratch_len = 0;
-    azik_scratch[0] = '\0';
-    azik_sm_flush(&azik_state);
-    azik_scratch_len = 0;
-    azik_scratch[0] = '\0';
-}
-
-/* Input side: binding parameter -> AZIK character, or '\0' if the key
- * does not participate in AZIK sequences. Assumes an unmodified
- * keyboard-page keycode (callers check modifiers first). */
-static char azik_keycode_to_char(uint32_t encoded) {
-    if (ZMK_HID_USAGE_PAGE(encoded) != HID_USAGE_KEY) {
-        return '\0';
-    }
-    uint32_t id = ZMK_HID_USAGE_ID(encoded);
-    if (id >= ZMK_HID_USAGE_ID(A) && id <= ZMK_HID_USAGE_ID(Z)) {
-        return (char)('a' + (id - ZMK_HID_USAGE_ID(A)));
-    }
-    if (id == ZMK_HID_USAGE_ID(SEMI)) {
-        return ';';
-    }
-    if (id == ZMK_HID_USAGE_ID(SQT)) {
-        return '\'';
-    }
-    if (id == ZMK_HID_USAGE_ID(COMMA)) {
-        return ',';
-    }
-    if (id == ZMK_HID_USAGE_ID(DOT)) {
-        return '.';
-    }
-    if (id == ZMK_HID_USAGE_ID(MINUS)) {
-        return '-';
-    }
-    return '\0';
+    return false;
 }
 
 /* ------------------------------------------------------------------ */
-/* Enable / disable                                                    */
+/* Host tail tracking (canonical romaji reducer)                       */
 /* ------------------------------------------------------------------ */
 
-bool azik_behavior_is_enabled(void) {
-    return azik_enabled_state;
+/* Canonical romaji syllables the host IME accepts, used only to
+ * know which prefixes of the sent stream the host has already
+ * converted to kana. Includes the x/l small-kana forms and the
+ * non-canonical spellings (si, ti, tu, hu, zi) because AZIK
+ * expansions and typed identity units can contain the canonical
+ * ones and the reducer must never mistake a converted syllable
+ * for pending romaji. */
+static const char *const azik_canonical_syllables[] = {
+    "a", "i", "u", "e", "o",
+    "ka", "ki", "ku", "ke", "ko", "kya", "kyu", "kyo",
+    "sa", "si", "su", "se", "so", "sha", "shi", "shu", "sho", "she",
+    "sya", "syu", "syo",
+    "ta", "ti", "tu", "te", "to", "cha", "chi", "chu", "cho", "che",
+    "cya", "cyu", "cyo", "tya", "tyu", "tyo",
+    "tsa", "tsi", "tsu", "tse", "tso",
+    "na", "ni", "nu", "ne", "no", "nya", "nyu", "nyo",
+    "ha", "hi", "hu", "fu", "he", "ho", "hya", "hyu", "hyo",
+    "fa", "fi", "fe", "fo",
+    "ma", "mi", "mu", "me", "mo", "mya", "myu", "myo",
+    "ya", "yu", "yo",
+    "ra", "ri", "ru", "re", "ro", "rya", "ryu", "ryo",
+    "wa", "wo", "wi", "we",
+    "ga", "gi", "gu", "ge", "go", "gya", "gyu", "gyo",
+    "za", "zi", "zu", "ze", "zo", "ja", "ji", "ju", "jo", "je",
+    "jya", "jyu", "jyo", "zya", "zyu", "zyo",
+    "da", "di", "du", "de", "do", "dya", "dyu", "dyo",
+    "dha", "dhi", "dhu", "dhe", "dho",
+    "ba", "bi", "bu", "be", "bo", "bya", "byu", "byo",
+    "pa", "pi", "pu", "pe", "po", "pya", "pyu", "pyo",
+    "va", "vi", "vu", "ve", "vo",
+    "xa", "xi", "xu", "xe", "xo", "xya", "xyu", "xyo", "xtu", "xwa",
+    "xka", "xke",
+    "la", "li", "lu", "le", "lo", "lya", "lyu", "lyo", "ltu", "lwa",
+    "lka", "lke",
+};
+
+static bool azik_is_vowel(char c) {
+    return c == 'a' || c == 'i' || c == 'u' || c == 'e' || c == 'o';
 }
 
-void azik_behavior_set_enabled(bool enabled) {
-    if (azik_enabled_state && !enabled) {
-        /* Pending consonants were typed for the iPhone IME; sending
-         * them to the new host would be garbage. Drop silently. */
-        azik_sm_clear(&azik_state);
-    }
-    azik_enabled_state = enabled;
-    LOG_DBG("azik: %s", enabled ? "enabled" : "disabled");
-}
-
-void azik_behavior_recompute(void) {
-    struct zmk_endpoint_instance selected = zmk_endpoints_selected();
-    bool should_enable =
-        selected.transport == ZMK_TRANSPORT_BLE &&
-        selected.ble.profile_index == CONFIG_ZMK_BEHAVIOR_AZIK_IPHONE_PROFILE;
-    if (should_enable != azik_enabled_state) {
-        azik_behavior_set_enabled(should_enable);
-    }
-}
 
 #include "behavior_azik_part4.inc"
