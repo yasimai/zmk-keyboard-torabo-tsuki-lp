@@ -1,0 +1,8 @@
+# Copyright (c) 2026 Yasuhiro Imai
+# SPDX-License-Identifier: MIT
+
+description: AZIK romaji expansion behavior
+
+compatible: "zmk,behavior-azik"
+
+include: one_param.yaml
