@@ -4,6 +4,7 @@
 if(CONFIG_ZMK_BEHAVIOR_AZIK)
   zephyr_library()
   zephyr_include_directories(include)
+  zephyr_library_include_directories(${CMAKE_SOURCE_DIR}/include)
   zephyr_library_sources(src/azik_sm.c)
   zephyr_library_sources(src/behavior_azik.c)
   zephyr_library_sources(src/behavior_azik_enable.c)
