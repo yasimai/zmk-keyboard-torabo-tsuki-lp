@@ -1,3 +1,4 @@
+/*
  * segment (shi) at once, so one backspace then deleted the whole
  * segment instead of one romaji char (si came out as hi). Never
  * let a char that can complete a host-side syllable reach the host
