@@ -1,102 +1,105 @@
-static int azik_endpoint_listener(const zmk_event_t *eh) {
-    (void)eh;
-    azik_behavior_recompute();
-    return ZMK_EV_EVENT_BUBBLE;
+static bool azik_is_consonant(char c) {
+    return c >= 'a' && c <= 'z' && !azik_is_vowel(c);
 }
 
-ZMK_LISTENER(behavior_azik_endpoints, azik_endpoint_listener);
-ZMK_SUBSCRIPTION(behavior_azik_endpoints, zmk_ble_active_profile_changed);
-ZMK_SUBSCRIPTION(behavior_azik_endpoints, zmk_endpoint_changed);
-
-/* Leaving the base layer with a pending consonant (e.g. holding Space
- * for the number layer mid-syllable) flushes the buffer literally, so
- * the pending keys are not silently merged into the next word. */
-static int azik_layer_listener(const zmk_event_t *eh) {
-    struct zmk_layer_state_changed *ev = as_zmk_layer_state_changed(eh);
-    if (ev != NULL && ev->state && ev->layer != 0 && azik_enabled_state) {
-        azik_flush_echoed();
+/* Length of the longest canonical syllable that is a prefix of
+ * s[0..n), or 0. */
+static size_t azik_longest_syllable_prefix(const char *s, size_t n) {
+    size_t best = 0;
+    for (size_t i = 0; i < ARRAY_SIZE(azik_canonical_syllables); i++) {
+        size_t len = strlen(azik_canonical_syllables[i]);
+        if (len <= n && len > best &&
+            strncmp(s, azik_canonical_syllables[i], len) == 0) {
+            best = len;
+        }
     }
-    return ZMK_EV_EVENT_BUBBLE;
+    return best;
 }
 
-ZMK_LISTENER(behavior_azik_layers, azik_layer_listener);
-ZMK_SUBSCRIPTION(behavior_azik_layers, zmk_layer_state_changed);
+/* True if s[0..n) is a proper prefix of some canonical syllable. */
+static bool azik_syllable_is_proper_prefix(const char *s, size_t n) {
+    for (size_t i = 0; i < ARRAY_SIZE(azik_canonical_syllables); i++) {
+        size_t len = strlen(azik_canonical_syllables[i]);
+        if (len > n && strncmp(azik_canonical_syllables[i], s, n) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Find the leftmost conversion the host IME would apply inside the
+ * pending romaji run s[0..n): the n-rule, sokuon (only once the
+ * following syllable is complete), or a syllable. Returns the
+ * offset of the conversion and sets *consumed to how many chars it
+ * eats, or -1 when the run converts no further. Everything before
+ * the returned offset stays raw on the host but is stranded in
+ * front of the converted segment, i.e. no longer part of the
+ * trailing run. */
+static int azik_tail_find_conversion(const char *s, size_t n, size_t *consumed) {
+    for (size_t o = 0; o < n; o++) {
+        if (s[o] == 'n' && o + 1 < n) {
+            char next = s[o + 1];
+            if (next == 'n' || (azik_is_consonant(next) && next != 'y')) {
+                *consumed = 1;
+                return (int)o;
+            }
+        }
+        if (o + 1 < n && s[o] == s[o + 1] && azik_is_consonant(s[o]) && s[o] != 'n') {
+            size_t rest = azik_longest_syllable_prefix(s + o + 1, n - o - 1);
+            if (rest > 0 &&
+                (o + 1 + rest < n ||
+                 !azik_syllable_is_proper_prefix(s + o + 1, rest))) {
+                *consumed = 1;
+                return (int)o;
+            }
+        }
+        size_t len = azik_longest_syllable_prefix(s + o, n - o);
+        if (len > 0 &&
+            (o + len < n || !azik_syllable_is_proper_prefix(s + o, len))) {
+            *consumed = len;
+            return (int)o;
+        }
+    }
+    return -1;
+}
+
+/* Note one char sent to the host. Non-letters commit the host's
+ * composition, so they clear the tail. */
+static void azik_host_tail_note_char(char ch) {
+    if (ch < 'a' || ch > 'z') {
+        azik_host_tail_len = 0;
+        azik_host_tail[0] = '\0';
+        return;
+    }
+    if (azik_host_tail_len < sizeof(azik_host_tail) - 1) {
+        azik_host_tail[azik_host_tail_len++] = ch;
+        azik_host_tail[azik_host_tail_len] = '\0';
+    }
+    for (;;) {
+        size_t consumed = 0;
+        int offset = azik_tail_find_conversion(azik_host_tail, azik_host_tail_len, &consumed);
+        if (offset < 0) {
+            return;
+        }
+        size_t cut = (size_t)offset + consumed;
+        memmove(azik_host_tail, azik_host_tail + cut, azik_host_tail_len - cut);
+        azik_host_tail_len -= cut;
+        azik_host_tail[azik_host_tail_len] = '\0';
+    }
+}
+
+/* Note one backspace sent to the host: it deletes the last char of
+ * the trailing run, if any (segment deletion is not tracked; the
+ * tail is empty in that case by construction). */
+static void azik_host_tail_note_bspc(void) {
+    if (azik_host_tail_len > 0) {
+        azik_host_tail[--azik_host_tail_len] = '\0';
+    }
+}
 
 /* ------------------------------------------------------------------ */
-/* Behavior callbacks                                                  */
+/* Keycode <-> character mapping                                       */
 /* ------------------------------------------------------------------ */
 
-static int azik_forward_press(uint32_t encoded, int64_t timestamp) {
-    azik_direct_mark(encoded);
-    return raise_zmk_keycode_state_changed_from_encoded(encoded, true, timestamp);
-}
-
-static int on_azik_binding_pressed(struct zmk_behavior_binding *binding,
-                                   struct zmk_behavior_binding_event event) {
-    uint32_t encoded = binding->param1;
-
-    if (!azik_enabled_state) {
-        return azik_forward_press(encoded, event.timestamp);
-    }
-
-    /* Modified keystrokes never take part in AZIK: flush + passthrough. */
-    if (SELECT_MODS(encoded) != 0 || zmk_hid_get_explicit_mods() != 0) {
-        azik_flush_echoed();
-        return azik_forward_press(encoded, event.timestamp);
-    }
-
-    if (ZMK_HID_USAGE_PAGE(encoded) == HID_USAGE_KEY &&
-        ZMK_HID_USAGE_ID(encoded) == ZMK_HID_USAGE_ID(BSPC)) {
-        /* Echo mode: the pending chars are already on the host, so
-         * the backspace must reach the host too; drop the state
-         * machine's last buffered char (if any) to stay in sync. */
-        azik_sm_backspace(&azik_state);
-        return azik_forward_press(encoded, event.timestamp);
-    }
-
-    char ch = azik_keycode_to_char(encoded);
-    if (ch == '\0') {
-        azik_flush_echoed();
-        return azik_forward_press(encoded, event.timestamp);
-    }
-
-    /* Echo mode: show the typed char at once, run the state machine
-     * with its output captured, then reconcile. The echoed span is
-     * the pending buffer plus this char; the intended span is what
-     * the state machine emitted for any completed unit plus the new
-     * pending buffer. Keep their common prefix, backspace the rest
-     * of the span away, and send the remainder of the intended
-     * text. */
-    char span[AZIK_SM_BUFFER_CAPACITY + 2];
-    size_t span_len = azik_state.buffer_len;
-    memcpy(span, azik_state.buffer, span_len);
-    span[span_len++] = ch;
-    span[span_len] = '\0';
-
-    azik_send_char(ch);
-
-    azik_scratch_len = 0;
-    azik_scratch[0] = '\0';
-    azik_sm_feed(&azik_state, ch);
-
-    char intended[20];
-    size_t intended_len = azik_scratch_len;
-    memcpy(intended, azik_scratch, intended_len);
-    memcpy(intended + intended_len, azik_state.buffer, azik_state.buffer_len);
-    intended_len += azik_state.buffer_len;
-    intended[intended_len] = '\0';
-
-    size_t common = 0;
-    while (common < span_len && common < intended_len && span[common] == intended[common]) {
-        common++;
-    }
-    for (size_t i = common; i < span_len; i++) {
-        azik_send_bspc();
-    }
-    for (size_t i = common; i < intended_len; i++) {
-        azik_send_char(intended[i]);
-    }
-    return ZMK_BEHAVIOR_OPAQUE;
-}
 
 #include "behavior_azik_part5.inc"
