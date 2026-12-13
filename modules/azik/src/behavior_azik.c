@@ -82,3 +82,5 @@ static void azik_direct_mark(uint32_t encoded) {
     }
 }
 #include "behavior_azik_part2.inc"
+
+#endif /* DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT) */
