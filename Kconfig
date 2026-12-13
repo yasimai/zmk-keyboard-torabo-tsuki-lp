@@ -1,0 +1,19 @@
+# Copyright (c) 2026 Yasuhiro Imai
+# SPDX-License-Identifier: MIT
+
+config ZMK_BEHAVIOR_AZIK
+	bool "AZIK romaji expansion behavior"
+	default y
+	help
+	  Expand AZIK keystrokes to standard romaji in the firmware,
+	  active only while a chosen BLE profile (the iPhone) is the
+	  selected endpoint. The behavior sources compile to nothing
+	  unless a zmk,behavior-azik node is present in the keymap.
+
+config ZMK_BEHAVIOR_AZIK_IPHONE_PROFILE
+	int "BLE profile index that enables AZIK"
+	default 0
+	depends on ZMK_BEHAVIOR_AZIK
+	help
+	  Index of the BLE profile used for the iPhone. On the
+	  torabo-tsuki LP keymap, profile 0 is selected with f+u.
