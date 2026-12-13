@@ -3,7 +3,7 @@
 // 66-position space shared by all sizes; positions not present on S are &trans.
 // S physical -> keymap positions: Q row 13-22 / A row 25-29,32-36 /
 // Z row 39-50 / thumbs 53-64 (61,62 covered by the trackball = &none).
-// Layer 2 held: trackball becomes vertical scroll (listener child node below).
+// Layer 2 held: trackball becomes vertical scroll (listener node below).
 
 #include <behaviors.dtsi>
 #include <dt-bindings/zmk/bt.h>
@@ -57,14 +57,14 @@
             >;
         };
     };
+};
 
-    &pointing_listener {
-        scroll_layer_2 {
-            layers = <2>;
-            input-processors = <&zip_xy_transform (INPUT_TRANSFORM_X_INVERT | INPUT_TRANSFORM_Y_INVERT)>,
-                               <&zip_x_scaler 0 1>,
-                               <&zip_xy_to_scroll_mapper>,
-                               <&zip_scroll_scaler 1 8>;
-        };
+&pointing_listener {
+    scroll_layer_2 {
+        layers = <2>;
+        input-processors = <&zip_xy_transform (INPUT_TRANSFORM_X_INVERT | INPUT_TRANSFORM_Y_INVERT)>,
+                           <&zip_x_scaler 0 1>,
+                           <&zip_xy_to_scroll_mapper>,
+                           <&zip_scroll_scaler 1 8>;
     };
 };
