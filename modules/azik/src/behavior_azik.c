@@ -68,5 +68,6 @@
  * The first echo attempt echoed every char, vowels included, and
  * reconciled afterwards by character count. That broke on the real
  * IME: it converts an echoed vowel-final span (si) into a kana
+ */
 
 #include "behavior_azik_part2.inc"
