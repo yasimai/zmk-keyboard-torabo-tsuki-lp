@@ -65,5 +65,3 @@ static int behavior_azik_init(const struct device *dev) {
                             CONFIG_KERNEL_INIT_PRIORITY_DEFAULT, &behavior_azik_driver_api);
 
 DT_INST_FOREACH_STATUS_OKAY(AZIK_INST)
-
-#endif /* DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT) */
