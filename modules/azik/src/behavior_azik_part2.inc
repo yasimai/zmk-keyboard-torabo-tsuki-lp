@@ -1,4 +1,29 @@
 
+/* ------------------------------------------------------------------ */
+/* Shared state                                                        */
+/* ------------------------------------------------------------------ */
+
+static struct azik_sm azik_state;
+static bool azik_enabled_state;
+static bool azik_state_initialized;
+
+/* Encoded keycodes whose press was forwarded to the host directly
+ * (passthrough path); their releases must be forwarded too. Realistic
+ * worst case is a handful (a modifier chord plus a couple of keys). */
+#define AZIK_MAX_DIRECT_KEYS 6
+static uint32_t azik_direct_keys[AZIK_MAX_DIRECT_KEYS];
+static size_t azik_direct_count;
+
+static void azik_direct_mark(uint32_t encoded) {
+    if (azik_direct_count < AZIK_MAX_DIRECT_KEYS) {
+        azik_direct_keys[azik_direct_count++] = encoded;
+    } else {
+        LOG_WRN("azik: direct key table full, release of 0x%08X may be "
+                "swallowed",
+                encoded);
+    }
+}
+
 static bool azik_direct_unmark(uint32_t encoded) {
     for (size_t i = 0; i < azik_direct_count; i++) {
         if (azik_direct_keys[i] == encoded) {
@@ -37,6 +62,12 @@ static bool azik_char_to_encoded(char ch, uint32_t *encoded) {
     case ']':
         *encoded = RBKT;
         return true;
+    case ';':
+        *encoded = SEMI;
+        return true;
+    case '\'':
+        *encoded = SQT;
+        return true;
     case '!':
         *encoded = LS(N1);
         return true;
@@ -46,46 +77,6 @@ static bool azik_char_to_encoded(char ch, uint32_t *encoded) {
     default:
         return false;
     }
-}
-
-static void azik_emit_char(void *user, char ch) {
-    (void)user;
-    uint32_t encoded;
-    if (!azik_char_to_encoded(ch, &encoded)) {
-        LOG_WRN("azik: no keycode for output char '%c'", ch);
-        return;
-    }
-    raise_zmk_keycode_state_changed_from_encoded(encoded, true, k_uptime_get());
-    raise_zmk_keycode_state_changed_from_encoded(encoded, false, k_uptime_get());
-}
-
-/* Input side: binding parameter -> AZIK character, or '\0' if the key
- * does not participate in AZIK sequences. Assumes an unmodified
- * keyboard-page keycode (callers check modifiers first). */
-static char azik_keycode_to_char(uint32_t encoded) {
-    if (ZMK_HID_USAGE_PAGE(encoded) != HID_USAGE_KEY) {
-        return '\0';
-    }
-    uint32_t id = ZMK_HID_USAGE_ID(encoded);
-    if (id >= ZMK_HID_USAGE_ID(A) && id <= ZMK_HID_USAGE_ID(Z)) {
-        return (char)('a' + (id - ZMK_HID_USAGE_ID(A)));
-    }
-    if (id == ZMK_HID_USAGE_ID(SEMI)) {
-        return ';';
-    }
-    if (id == ZMK_HID_USAGE_ID(SQT)) {
-        return '\'';
-    }
-    if (id == ZMK_HID_USAGE_ID(COMMA)) {
-        return ',';
-    }
-    if (id == ZMK_HID_USAGE_ID(DOT)) {
-        return '.';
-    }
-    if (id == ZMK_HID_USAGE_ID(MINUS)) {
-        return '-';
-    }
-    return '\0';
 }
 
 #include "behavior_azik_part3.inc"
